@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS equipment_counters (
+  id SERIAL PRIMARY KEY,
+  equipment_id INTEGER NOT NULL REFERENCES equipment(id) ON DELETE CASCADE,
+  counter_value NUMERIC(12,2) NOT NULL,
+  recorded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  recorded_by VARCHAR(255)
+);

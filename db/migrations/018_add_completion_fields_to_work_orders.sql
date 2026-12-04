@@ -1,0 +1,5 @@
+ALTER TABLE work_orders
+ADD COLUMN IF NOT EXISTS time_spent_hours NUMERIC(6,2),
+ADD COLUMN IF NOT EXISTS failure_cause TEXT,
+ADD COLUMN IF NOT EXISTS diagnosis TEXT,
+ADD COLUMN IF NOT EXISTS corrective_action TEXT;

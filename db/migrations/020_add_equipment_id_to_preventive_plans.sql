@@ -1,0 +1,3 @@
+ALTER TABLE preventive_plans
+ADD COLUMN IF NOT EXISTS equipment_id INTEGER REFERENCES equipment(id) ON DELETE SET NULL,
+ADD COLUMN IF NOT EXISTS last_generated_at TIMESTAMP;
