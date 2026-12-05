@@ -18,13 +18,33 @@ const ipLoginRequests = new Map();
 const IP_MAX_REQUESTS = 15;
 const IP_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 
-const getClientIp = (req) => {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.length > 0) {
-    return forwarded.split(',')[0].trim();
-  }
-  return req.socket?.remoteAddress || 'local';
+const isTrustedProxy = (remoteAddr) => {
+  if (process.env.TRUST_PROXY === 'true') return true;
+  return remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1';
 };
+
+const getClientIp = (req) => {
+  const remoteAddr = req.socket?.remoteAddress || 'local';
+  if (isTrustedProxy(remoteAddr)) {
+    const forwarded = req.headers['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.length > 0) {
+      return forwarded.split(',')[0].trim();
+    }
+  }
+  return remoteAddr;
+};
+
+// Periodically purge expired rate-limit entries to prevent unbounded memory growth
+const cleanupInterval = setInterval(() => {
+  const now = Date.now();
+  for (const [ip, rec] of ipLoginRequests.entries()) {
+    if (rec.resetAt <= now) ipLoginRequests.delete(ip);
+  }
+  for (const [key, rec] of loginAttempts.entries()) {
+    if (rec.lockoutUntil && rec.lockoutUntil <= now) loginAttempts.delete(key);
+  }
+}, 15 * 60 * 1000);
+if (typeof cleanupInterval.unref === 'function') cleanupInterval.unref();
 
 const checkIpRateLimit = (ip) => {
   const now = Date.now();
@@ -282,6 +302,18 @@ exports.requireRoles = (...allowedRoles) => (req, res) => {
   return true;
 };
 
+exports.invalidateUserSessions = (userId, exceptToken = null) => {
+  let changed = false;
+  for (const [token, sessionData] of sessions.entries()) {
+    if (String(sessionData.user?.id) === String(userId) && token !== exceptToken) {
+      sessions.delete(token);
+      deleteSessionFromDb(token).catch(() => {});
+      changed = true;
+    }
+  }
+  if (changed) saveSessions();
+};
+
 exports.logout = async (req, res) => {
   try {
     if (req.user) {
@@ -345,8 +377,8 @@ exports.updateProfile = async (req, res) => {
       if (!validCurrent) {
         return res.error('Mot de passe actuel incorrect', 401);
       }
-      if (newPassword.length < 6) {
-        return res.error('Le nouveau mot de passe doit contenir au moins 6 caractères', 400);
+      if (newPassword.length < 8) {
+        return res.error('Le nouveau mot de passe doit contenir au moins 8 caractères', 400);
       }
       updateData.password = await bcrypt.hash(newPassword, 12);
     }
@@ -354,10 +386,13 @@ exports.updateProfile = async (req, res) => {
     const updated = await dbManager.update('users', req.user.id, updateData);
     const { password: _, ...safeUser } = updated;
 
-    // Update active session
+    // Update active session and revoke other sessions on password change
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const token = authHeader.split(' ')[1];
+      if (newPassword) {
+        exports.invalidateUserSessions(req.user.id, token);
+      }
       const existingSession = sessions.get(token);
       if (existingSession) {
         const updatedSession = { ...existingSession, user: safeUser };

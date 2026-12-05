@@ -6,24 +6,24 @@ require('./services/dbManager'); // Start DB Manager (Heartbeat & offline mirror
 const PORT = process.env.PORT || 3000;
 const MAX_BODY_SIZE = 10 * 1024 * 1024; // 10 MB maximum payload (supports base64 technical docs / photos)
 
-const ALLOWED_ORIGINS = [
+const DEFAULT_ORIGINS = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
   'http://localhost:3000',
   'http://127.0.0.1:3000'
 ];
+const ENV_ORIGINS = (process.env.CORS_ORIGINS || '')
+  .split(',')
+  .map(o => o.trim())
+  .filter(Boolean);
+const ALLOWED_ORIGINS = new Set([...DEFAULT_ORIGINS, ...ENV_ORIGINS]);
 
 const server = http.createServer((req, res) => {
   // Setup secure CORS
   const origin = req.headers.origin;
-  if (origin && ALLOWED_ORIGINS.includes(origin)) {
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
-  } else if (!origin) {
-    // Desktop apps (Electron) or direct API calls without Origin header
-    res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1:5173');
-  } else {
-    // Fallback allowed dev origin
-    res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1:5173');
+    res.setHeader('Vary', 'Origin');
   }
 
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
@@ -87,6 +87,9 @@ server.on('error', (error) => {
 
   throw error;
 });
+
+server.requestTimeout = 30000;
+server.headersTimeout = 10000;
 
 server.listen(PORT, () => {
   console.log(`Backend server running on http://localhost:${PORT}`);

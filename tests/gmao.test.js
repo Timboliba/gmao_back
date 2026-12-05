@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const authController = require('../controllers/authController');
+const userController = require('../controllers/userController');
 const workOrderController = require('../controllers/workOrderController');
 const notificationController = require('../controllers/notificationController');
 const dbManager = require('../services/dbManager');
@@ -151,5 +152,48 @@ test('Notifications: filters STORE_ROLES alerts from OPERATOR', async () => {
     assert.equal(resStore.body.length, 2);
   } finally {
     dbManager.getAll = originalGetAll;
+  }
+});
+
+test('Security: manager cannot create SUPER_ADMIN or elevate role to SUPER_ADMIN', async () => {
+  const originalGetAll = dbManager.getAll;
+  const originalGetById = dbManager.getById;
+  dbManager.getAll = async () => [];
+  dbManager.getById = async () => ({ id: 5, username: 'tech1', role: 'TECHNICIAN' });
+
+  try {
+    const resCreate = createMockRes();
+    await userController.create({
+      user: { id: 2, role: 'ADMIN' },
+      body: Promise.resolve({ username: 'evil', password: 'Password123', role: 'SUPER_ADMIN' })
+    }, resCreate);
+    assert.equal(resCreate.statusCode, 403);
+
+    const resUpdate = createMockRes();
+    await userController.update({
+      params: { id: '5' },
+      user: { id: 2, role: 'MAINTENANCE_MANAGER' },
+      body: Promise.resolve({ role: 'SUPER_ADMIN' })
+    }, resUpdate);
+    assert.equal(resUpdate.statusCode, 403);
+  } finally {
+    dbManager.getAll = originalGetAll;
+    dbManager.getById = originalGetById;
+  }
+});
+
+test('Security: OPERATOR cannot mark STORE_ROLES notification as read', async () => {
+  const originalGetById = dbManager.getById;
+  dbManager.getById = async () => ({ id: 9, is_read: false, target_role: 'STORE_ROLES' });
+
+  try {
+    const res = createMockRes();
+    await notificationController.markAsRead({
+      params: { id: '9' },
+      user: { id: 3, role: 'OPERATOR' }
+    }, res);
+    assert.equal(res.statusCode, 403);
+  } finally {
+    dbManager.getById = originalGetById;
   }
 });

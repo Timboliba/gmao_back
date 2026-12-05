@@ -122,7 +122,8 @@ const checkDbConnection = async () => {
   }
 };
 
-setInterval(checkDbConnection, 10000); // Check every 10 seconds
+const heartbeatInterval = setInterval(checkDbConnection, 10000); // Check every 10 seconds
+if (typeof heartbeatInterval.unref === 'function') heartbeatInterval.unref();
 
 const syncOfflineData = async () => {
   isSyncing = true;

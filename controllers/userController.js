@@ -1,10 +1,26 @@
 const dbManager = require('../services/dbManager');
 const bcrypt = require('bcryptjs');
+const authController = require('./authController');
+
+const ADMIN_ROLES = ['SUPER_ADMIN', 'superAdmin', 'ADMIN', 'manager', 'MAINTENANCE_MANAGER'];
+const SUPER_ADMIN_ROLES = ['SUPER_ADMIN', 'superAdmin'];
+const ASSIGNABLE_BY_MANAGER = ['MAINTENANCE_MANAGER', 'STOREKEEPER', 'TECHNICIAN', 'OPERATOR'];
+const ALL_VALID_ROLES = ['SUPER_ADMIN', 'ADMIN', 'MAINTENANCE_MANAGER', 'STOREKEEPER', 'TECHNICIAN', 'OPERATOR'];
+
+const toPublicDirectoryUser = (u) => ({
+  id: u.id,
+  full_name: u.full_name,
+  role: u.role,
+  department: u.department,
+  team: u.team
+});
 
 exports.getAll = async (req, res) => {
   try {
     const rows = await dbManager.getAll('users');
+    const isManager = req.user && ADMIN_ROLES.includes(req.user.role);
     res.json(rows.map(r => {
+      if (!isManager) return toPublicDirectoryUser(r);
       const { password, ...safeUser } = r;
       return safeUser;
     }));
@@ -24,12 +40,19 @@ exports.create = async (req, res) => {
     
     // We will use email or employee_id as username if username is not provided, since the UI doesn't have a username field
     const loginUsername = username || email || employee_id;
-    
-    const validRoles = ['SUPER_ADMIN', 'ADMIN', 'MAINTENANCE_MANAGER', 'STOREKEEPER', 'TECHNICIAN', 'OPERATOR'];
-    const loginRole = validRoles.includes(role) ? role : 'TECHNICIAN';
+
+    const isSuperAdmin = req.user && SUPER_ADMIN_ROLES.includes(req.user.role);
+    const allowedRoles = isSuperAdmin ? ALL_VALID_ROLES : ASSIGNABLE_BY_MANAGER;
+    if (role && !allowedRoles.includes(role)) {
+      return res.error('Privilèges insuffisants pour attribuer ce rôle', 403);
+    }
+    const loginRole = (role && allowedRoles.includes(role)) ? role : 'TECHNICIAN';
 
     if (!loginUsername || !password) {
       return res.error('Username/Email and password are required', 400);
+    }
+    if (String(password).length < 8) {
+      return res.error('Le mot de passe doit contenir au moins 8 caractères', 400);
     }
     
     // Check if user exists
@@ -66,6 +89,11 @@ exports.getById = async (req, res) => {
     const user = await dbManager.getById('users', id);
     if (!user) return res.error('Utilisateur non trouvé', 404);
     
+    const isManager = req.user && (ADMIN_ROLES.includes(req.user.role) || String(req.user.id) === String(id));
+    if (!isManager) {
+      return res.json(toPublicDirectoryUser(user));
+    }
+
     // Select specific fields to match old query
     const { password, ...safeUser } = user;
     res.json(safeUser);
@@ -91,11 +119,18 @@ exports.update = async (req, res) => {
     } = body || {};
 
     const loginUsername = username || email || employee_id || existingUser.username;
-    
+
     let loginRole = existingUser.role;
-    if (role) {
-      const validRoles = ['SUPER_ADMIN', 'ADMIN', 'MAINTENANCE_MANAGER', 'STOREKEEPER', 'TECHNICIAN', 'OPERATOR'];
-      loginRole = validRoles.includes(role) ? role : existingUser.role;
+    if (role && role !== existingUser.role) {
+      if (String(id) === String(req.user?.id)) {
+        return res.error('Impossible de modifier votre propre rôle', 403);
+      }
+      const isSuperAdmin = req.user && SUPER_ADMIN_ROLES.includes(req.user.role);
+      const allowedRoles = isSuperAdmin ? ALL_VALID_ROLES : ASSIGNABLE_BY_MANAGER;
+      if (!allowedRoles.includes(role)) {
+        return res.error('Privilèges insuffisants pour attribuer ce rôle', 403);
+      }
+      loginRole = role;
     }
 
     if (!loginUsername) {
@@ -123,11 +158,18 @@ exports.update = async (req, res) => {
     };
 
     if (password) {
+      if (String(password).length < 8) {
+        return res.error('Le mot de passe doit contenir au moins 8 caractères', 400);
+      }
       updateData.password = await bcrypt.hash(password, 12);
     }
 
     const updatedUser = await dbManager.update('users', id, updateData);
     if (!updatedUser) return res.error('Utilisateur non trouvé', 404);
+
+    if (password || loginRole !== existingUser.role) {
+      authController.invalidateUserSessions(id);
+    }
     
     await dbManager.log(req.user, `Modification de l'utilisateur : ${loginUsername} (ID : ${id})`);
 
@@ -152,6 +194,8 @@ exports.delete = async (req, res) => {
 
     const success = await dbManager.delete('users', id);
     if (!success) return res.error('Utilisateur non trouvé', 404);
+
+    authController.invalidateUserSessions(id);
     
     await dbManager.log(req.user, `Suppression de l'utilisateur : ${existing.username} (ID : ${id})`);
 

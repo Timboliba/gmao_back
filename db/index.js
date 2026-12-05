@@ -2,7 +2,7 @@ const { Pool } = require('pg');
 const path = require('path');
 
 // Ensure root .env is loaded regardless of process.cwd()
-require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
+require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
 const pool = new Pool({
   host: process.env.DB_HOST || 'localhost',

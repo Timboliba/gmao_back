@@ -40,7 +40,7 @@ const router = async (req, res) => {
     }
 
     // 2. Protected Routes - Enforce Session Verification
-    if (!path.startsWith('/api/login')) {
+    if (path !== '/api/login') {
       if (!authController.requireAuth(req, res)) return;
     }
 

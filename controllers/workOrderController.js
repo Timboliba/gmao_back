@@ -1,5 +1,7 @@
 const dbManager = require('../services/dbManager');
 
+const ADMIN_ROLES = ['SUPER_ADMIN', 'superAdmin', 'ADMIN', 'manager', 'MAINTENANCE_MANAGER'];
+
 exports.getAll = async (req, res) => {
   try {
     const isOnline = dbManager.getIsOnline();
@@ -59,14 +61,15 @@ exports.create = async (req, res) => {
       return res.error('Title and Equipment ID are required', 400);
     }
     
+    const isAdmin = req.user && ADMIN_ROLES.includes(req.user.role);
     const workOrderData = { 
       title, 
       description, 
       equipment_id, 
       type: type || 'Correctif', 
       priority: priority || 'NORMAL',
-      technician_id: technician_id || null,
-      status: status || 'À VALIDER',
+      technician_id: isAdmin ? (technician_id || null) : null,
+      status: isAdmin ? (status || 'À VALIDER') : 'À VALIDER',
       production_stop: !!production_stop,
       specific_location: specific_location || null,
       detection_date: detection_date || null
@@ -91,7 +94,20 @@ exports.update = async (req, res) => {
       return res.error('Intervention non trouvée', 404);
     }
 
-    const updatePayload = { ...body };
+    const isAdmin = req.user && ADMIN_ROLES.includes(req.user.role);
+    const allowedFields = [
+      'title', 'description', 'equipment_id', 'type', 'priority', 'status',
+      'scheduled_date', 'completed_date', 'production_stop', 'specific_location',
+      'detection_date', 'time_spent_hours', 'failure_cause', 'diagnosis', 'corrective_action'
+    ];
+    if (isAdmin) allowedFields.push('technician_id');
+
+    const updatePayload = {};
+    for (const field of allowedFields) {
+      if (body[field] !== undefined) {
+        updatePayload[field] = body[field];
+      }
+    }
     if (updatePayload.status === 'TERMINÉ' && !updatePayload.completed_date && !existing.completed_date) {
       updatePayload.completed_date = new Date().toISOString().split('T')[0];
     }
